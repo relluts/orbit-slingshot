@@ -32,6 +32,7 @@
       display: block;
       width: 100%;
       height: 100%;
+      touch-action: none;
     }
 
     /* Clean Floating Arcade HUD */
@@ -128,6 +129,7 @@
       background: radial-gradient(circle at center, rgba(5, 7, 17, 0.45) 0%, rgba(5, 7, 17, 0.92) 100%);
       z-index: 20;
       transition: opacity 0.2s ease;
+      cursor: pointer;
     }
 
     #overlay.hidden {
@@ -174,6 +176,8 @@
       display: flex;
       gap: 10px;
       margin-bottom: 24px;
+      position: relative;
+      z-index: 25;
     }
 
     .skin-btn {
@@ -252,10 +256,10 @@
 
   <div id="overlay">
     <h1 id="title">Orbit Slingshot</h1>
-    <p id="subtitle"><strong>TAP</strong> to release from orbit &amp; launch.<br>Complete a full loop to <strong>OVERCHARGE</strong> your comet!</p>
+    <p id="subtitle"><strong>TAP</strong> anywhere to release from orbit &amp; launch.<br>Complete a full loop to <strong>OVERCHARGE</strong> your comet!</p>
     <div id="bank-display">&#9733; Shards: <span id="bank-val">0</span></div>
     <div id="skin-bar"></div>
-    <div class="play-btn" id="prompt">Tap to Launch</div>
+    <button class="play-btn" id="prompt" type="button">Tap to Launch</button>
   </div>
 
   <canvas id="game"></canvas>
@@ -357,8 +361,7 @@
           <span class="skin-dot" style="background:${s.color}; box-shadow:0 0 10px ${s.color};"></span>
           <span class="skin-tag">${isUnlocked ? (isSelected ? 'EQUIPPED' : s.name) : `&#9733;${s.cost}`}</span>
         `;
-        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
-        btn.addEventListener('click', (e) => {
+        const pickSkin = (e) => {
           e.stopPropagation();
           if (isUnlocked) {
             save.selected = s.id;
@@ -373,7 +376,9 @@
             renderSkinBar();
             playTone(520, 960, 'triangle', 0.2, 0.16);
           }
-        });
+        };
+        btn.addEventListener('touchstart', pickSkin, { passive: true });
+        btn.addEventListener('click', pickSkin);
         skinBarEl.appendChild(btn);
       }
     }
@@ -386,10 +391,11 @@
     let score = 0;
     let multiplier = 1;
     let cameraY = 0;
-    let voidY = 400; // Rising event horizon
+    let voidY = 400;
     let shakeTime = 0;
     let hitStop = 0;
     let lastDeathTime = 0;
+    let lastInputTime = 0;
     let highestPlanetY = 0;
     let clock = 0;
 
@@ -463,9 +469,9 @@
         baseY: y,
         radius,
         captureRadius,
-        type, // 'NORMAL', 'PULSAR', 'BINARY'
+        type,
         visited: false,
-        collapseTimer: 2.3, // For PULSAR planets
+        collapseTimer: 2.3,
         collapsing: false,
         phase: Math.random() * Math.PI * 2,
         orbitSpan: 54,
@@ -483,7 +489,6 @@
 
       const roll = Math.random();
       if (roll < 0.24 && Math.abs(y) > 700) {
-        // Binary Twin Stars
         const cx = W * 0.5 + (Math.random() - 0.5) * (W * 0.25);
         const p1 = createPlanet(cx, y, 'BINARY');
         const p2 = createPlanet(cx, y, 'BINARY');
@@ -491,16 +496,13 @@
         p2.orbitSpeed = p1.orbitSpeed;
         planets.push(p1, p2);
       } else if (roll < 0.52 && Math.abs(y) > 450) {
-        // Crumbling Amber Pulsar
         const x = minX + Math.random() * (maxX - minX);
         planets.push(createPlanet(x, y, 'PULSAR'));
       } else {
-        // Standard Gravity Well Planet
         const x = minX + Math.random() * (maxX - minX);
         planets.push(createPlanet(x, y, 'NORMAL'));
       }
 
-      // Spawn Star Shards arc between previous Y and new Y
       const midY = (fromY + y) * 0.5;
       const midX = minX + Math.random() * (maxX - minX);
       if (Math.random() < 0.65) {
@@ -513,7 +515,6 @@
         }
       }
 
-      // Spawn Warp Boost Ring
       if (Math.random() < 0.34) {
         boostRings.push({
           x: minX + Math.random() * (maxX - minX),
@@ -523,7 +524,6 @@
         });
       }
 
-      // Spawn Dark Matter Mine hazard
       if (Math.abs(y) > 600 && Math.random() < 0.35 + difficulty * 0.35) {
         mines.push({
           x: minX + Math.random() * (maxX - minX),
@@ -603,7 +603,6 @@
       const p = comet.orbitPlanet;
       if (!p) return;
 
-      // Tangential velocity perpendicular to radius vector
       const tangentAngle = comet.orbitAngle + (comet.orbitDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
       const boost = comet.overcharged ? 1.38 : 1.0;
       const launchSpeed = (470 + Math.min(200, score * 1.4)) * boost;
@@ -636,7 +635,13 @@
       overlayEl.classList.remove('hidden');
     }
 
-    function handleInput() {
+    function handleInput(e) {
+      if (e && e.target && e.target.closest('.skin-btn')) return;
+
+      const now = performance.now();
+      if (now - lastInputTime < 90) return; // Prevent double-firing on touchstart + click
+      lastInputTime = now;
+
       if (state === 'START') {
         state = 'PLAYING';
         overlayEl.classList.add('hidden');
@@ -646,7 +651,7 @@
       }
 
       if (state === 'GAMEOVER') {
-        if (performance.now() - lastDeathTime < 320) return;
+        if (now - lastDeathTime < 320) return;
         state = 'PLAYING';
         overlayEl.classList.add('hidden');
         resetGame();
@@ -659,16 +664,29 @@
       }
     }
 
-    window.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.skin-btn')) return;
-      e.preventDefault();
-      handleInput();
-    }, { passive: false });
+    // Bind across touchstart, mousedown, and click so mobile & desktop always respond immediately
+    ['touchstart', 'mousedown'].forEach((evt) => {
+      overlayEl.addEventListener(evt, (e) => {
+        if (e.target.closest('.skin-btn')) return;
+        if (evt === 'touchstart') e.preventDefault();
+        handleInput(e);
+      }, { passive: false });
+
+      canvas.addEventListener(evt, (e) => {
+        if (evt === 'touchstart') e.preventDefault();
+        handleInput(e);
+      }, { passive: false });
+    });
+
+    promptEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleInput(e);
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
-        handleInput();
+        handleInput(e);
       }
     });
 
@@ -687,7 +705,6 @@
         return;
       }
 
-      // Update Planets (Binary rotation & Pulsar collapse)
       for (let i = planets.length - 1; i >= 0; i--) {
         const p = planets[i];
         if (p.type === 'BINARY') {
@@ -710,13 +727,11 @@
         }
       }
 
-      // Update Moving Mines
       for (const m of mines) {
         m.x = m.baseX + Math.sin(clock * m.freq + m.phase) * m.amp;
       }
 
       if (state === 'PLAYING') {
-        // Rising Event Horizon Void
         const voidSpeed = 52 + Math.min(95, score * 0.55);
         voidY -= voidSpeed * dt;
         const minVoidY = comet.y + H * 0.42;
@@ -728,13 +743,11 @@
         }
 
         if (comet.orbitPlanet) {
-          // Orbiting around captured planet
           const p = comet.orbitPlanet;
           const angularSpeed = (3.4 + Math.min(1.8, score * 0.012)) * comet.orbitDir;
           comet.orbitAngle += angularSpeed * dt;
           comet.orbitSweep += Math.abs(angularSpeed * dt);
 
-          // Full 360-degree loop grants Supernova Overcharge!
           if (!comet.overcharged && comet.orbitSweep >= Math.PI * 1.95) {
             comet.overcharged = true;
             playTone(620, 1180, 'sine', 0.22, 0.16);
@@ -746,11 +759,9 @@
           comet.x = p.x + Math.cos(comet.orbitAngle) * comet.orbitDist;
           comet.y = p.y + Math.sin(comet.orbitAngle) * comet.orbitDist;
         } else {
-          // Free-flight through space
           comet.x += comet.vx * dt;
           comet.y += comet.vy * dt;
 
-          // Elastic Starlight Side-Walls (Bounce cleanly off left/right screen edges)
           if (comet.x < 16) {
             comet.x = 16;
             comet.vx = Math.abs(comet.vx);
@@ -763,7 +774,6 @@
             playTone(300, 460, 'sine', 0.08, 0.1);
           }
 
-          // Check Warp Boost Rings
           for (const br of boostRings) {
             if (!br.used && Math.hypot(comet.x - br.x, comet.y - br.y) < br.radius + 14) {
               br.used = true;
@@ -781,12 +791,10 @@
             }
           }
 
-          // Check Dark Matter Mines
           for (let i = mines.length - 1; i >= 0; i--) {
             const m = mines[i];
             if (Math.hypot(comet.x - m.x, comet.y - m.y) < m.radius + 10) {
               if (comet.overcharged) {
-                // Smash right through the mine!
                 comet.overcharged = false;
                 mines.splice(i, 1);
                 shakeTime = 0.22;
@@ -803,17 +811,14 @@
             }
           }
 
-          // Check Planet Gravity Capture, Core Crash & Rim Graze
           for (const p of planets) {
             if (p.id === comet.ignorePlanetId) continue;
             const dx = comet.x - p.x;
             const dy = comet.y - p.y;
             const dist = Math.hypot(dx, dy);
 
-            // Direct core impact
             if (dist < p.radius + 7) {
               if (comet.overcharged) {
-                // Bounce safely off core if Overcharged
                 comet.overcharged = false;
                 const nx = dx / dist;
                 const ny = dy / dist;
@@ -831,18 +836,15 @@
               }
             }
 
-            // Capture into smooth orbit!
             if (dist <= p.captureRadius) {
               comet.orbitPlanet = p;
               comet.orbitAngle = Math.atan2(dy, dx);
               comet.orbitDist = Math.max(p.radius + 26, Math.min(p.captureRadius - 6, dist));
               comet.orbitSweep = 0;
 
-              // Determine clockwise vs counter-clockwise from approach cross product
               const cross = dx * comet.vy - dy * comet.vx;
               comet.orbitDir = cross >= 0 ? 1 : -1;
 
-              // Check Close-Call Rim Graze bonus
               if (dist < p.radius + 24 && !comet.grazedIds.has(p.id)) {
                 comet.grazedIds.add(p.id);
                 multiplier = Math.min(8, multiplier + 1);
@@ -870,7 +872,6 @@
           }
         }
 
-        // Collect Star Shards
         for (const sh of shards) {
           if (!sh.collected && Math.hypot(comet.x - sh.x, comet.y - sh.y) < 26) {
             sh.collected = true;
@@ -883,13 +884,11 @@
         }
       }
 
-      // Smooth upward camera follow
       const targetCamY = comet.y - H * 0.62;
       if (targetCamY < cameraY) {
         cameraY += (targetCamY - cameraY) * Math.min(1, dt * 8);
       }
 
-      // Generate ahead & prune behind
       while (highestPlanetY > cameraY - H * 0.8) {
         generateSegment(highestPlanetY);
       }
@@ -899,11 +898,9 @@
       boostRings = boostRings.filter(b => b.y < cutoffY);
       mines = mines.filter(m => m.y < cutoffY);
 
-      // Comet Ribbon Trail
       comet.trail.push({ x: comet.x, y: comet.y, overcharged: comet.overcharged });
       if (comet.trail.length > 26) comet.trail.shift();
 
-      // Update Particles & Floating Labels
       for (let i = particles.length - 1; i >= 0; i--) {
         const pt = particles[i];
         pt.x += pt.vx * dt;
@@ -933,7 +930,6 @@
         ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
       }
 
-      // Parallax Deep-Space Starfield
       for (const st of stars) {
         const sx = st.x % W;
         const sy = ((st.y - cameraY * st.speed) % H + H) % H;
@@ -943,7 +939,6 @@
         ctx.fill();
       }
 
-      // Glowing Side-Wall Bounce Rails
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -954,7 +949,6 @@
       ctx.save();
       ctx.translate(0, -cameraY);
 
-      // Draw Warp Boost Rings
       for (const br of boostRings) {
         if (br.used) continue;
         ctx.save();
@@ -968,7 +962,6 @@
         ctx.restore();
       }
 
-      // Draw Star Shards
       for (const sh of shards) {
         if (sh.collected) continue;
         const pulse = 1 + Math.sin(clock * 6 + sh.x) * 0.18;
@@ -992,7 +985,6 @@
         ctx.restore();
       }
 
-      // Draw Dark Matter Mines
       for (const m of mines) {
         ctx.save();
         ctx.translate(m.x, m.y);
@@ -1015,12 +1007,10 @@
         ctx.restore();
       }
 
-      // Draw Planets & Gravity Wells
       for (const p of planets) {
         const isActive = comet.orbitPlanet === p;
         const primary = p.type === 'PULSAR' ? '#f59e0b' : p.type === 'BINARY' ? '#e879f9' : '#38bdf8';
 
-        // Outer Gravity Field Ring
         ctx.save();
         ctx.strokeStyle = isActive ? primary : 'rgba(148, 163, 184, 0.24)';
         ctx.lineWidth = isActive ? 2.5 : 1.5;
@@ -1030,7 +1020,6 @@
         ctx.stroke();
         ctx.restore();
 
-        // Pulsar Collapse Countdown Arc
         if (p.type === 'PULSAR' && p.collapsing) {
           const frac = Math.max(0, p.collapseTimer / 2.3);
           ctx.strokeStyle = '#ef4444';
@@ -1040,7 +1029,6 @@
           ctx.stroke();
         }
 
-        // Planet Sphere
         const wobble = p.collapsing ? (Math.random() - 0.5) * 4 : 0;
         const grad = ctx.createRadialGradient(
           p.x - p.radius * 0.3 + wobble,
@@ -1074,7 +1062,6 @@
         ctx.restore();
       }
 
-      // Draw Comet Ribbon Trail
       const skin = getActiveSkin();
       for (let i = 1; i < comet.trail.length; i++) {
         const t0 = comet.trail[i - 1];
@@ -1091,7 +1078,6 @@
       }
       ctx.globalAlpha = 1;
 
-      // Draw Launch Aim Tangent Guide when in Orbit
       if (comet.orbitPlanet && state === 'PLAYING') {
         const tang = comet.orbitAngle + (comet.orbitDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
         ctx.save();
@@ -1105,7 +1091,6 @@
         ctx.restore();
       }
 
-      // Draw Player Comet Core
       ctx.save();
       ctx.shadowColor = comet.overcharged ? '#fde047' : skin.color;
       ctx.shadowBlur = 18;
@@ -1123,7 +1108,6 @@
       }
       ctx.restore();
 
-      // Draw Particles
       for (const pt of particles) {
         ctx.globalAlpha = Math.max(0, pt.life);
         ctx.fillStyle = pt.color;
@@ -1133,7 +1117,6 @@
       }
       ctx.globalAlpha = 1;
 
-      // Draw Floating Arcade Callouts
       for (const ft of floatingTexts) {
         ctx.save();
         ctx.globalAlpha = Math.max(0, ft.life);
@@ -1147,7 +1130,6 @@
         ctx.restore();
       }
 
-      // Draw Rising Event Horizon Wall
       const voidGrad = ctx.createLinearGradient(0, voidY - 30, 0, voidY + 180);
       voidGrad.addColorStop(0, 'rgba(244, 63, 94, 0)');
       voidGrad.addColorStop(0.2, 'rgba(244, 63, 94, 0.55)');
