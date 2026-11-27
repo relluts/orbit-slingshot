@@ -251,10 +251,11 @@
   <canvas id="game"></canvas>
 
   <script>
+    // Clear any stale Service Worker caches so Pixel Chrome always runs the newest build
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        for (const r of regs) r.unregister();
+      }).catch(() => {});
     }
 
     const canvas = document.getElementById('game');
@@ -345,7 +346,7 @@
           <span class="skin-dot" style="background:${s.color}; box-shadow:0 0 10px ${s.color};"></span>
           <span class="skin-tag">${isUnlocked ? (isSelected ? 'EQUIPPED' : s.name) : `&#9733;${s.cost}`}</span>
         `;
-        btn.onclick = (e) => {
+        const selectAction = (e) => {
           e.stopPropagation();
           if (isUnlocked) {
             save.selected = s.id;
@@ -361,6 +362,8 @@
             playTone(520, 960, 'triangle', 0.2, 0.16);
           }
         };
+        btn.addEventListener('touchstart', selectAction, { passive: true });
+        btn.addEventListener('click', selectAction);
         skinBarEl.appendChild(btn);
       }
     }
@@ -692,18 +695,13 @@
       }
     }
 
-    // Direct touch, pointer, click, and spacebar bindings with shared timestamp debounce
-    window.addEventListener('touchstart', (e) => {
+    document.addEventListener('touchstart', (e) => {
       if (e.target && e.target.closest('.skin-btn')) return;
+      e.preventDefault();
       processTap(e);
-    }, { passive: true });
+    }, { passive: false });
 
-    window.addEventListener('pointerdown', (e) => {
-      if (e.target && e.target.closest('.skin-btn')) return;
-      processTap(e);
-    }, { passive: true });
-
-    window.addEventListener('click', (e) => {
+    document.addEventListener('mousedown', (e) => {
       if (e.target && e.target.closest('.skin-btn')) return;
       processTap(e);
     });
