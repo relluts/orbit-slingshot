@@ -35,7 +35,6 @@
       touch-action: none;
     }
 
-    /* Clean Floating Arcade HUD */
     #hud {
       position: fixed;
       top: calc(env(safe-area-inset-top, 10px) + 8px);
@@ -116,7 +115,6 @@
       color: #64748b;
     }
 
-    /* Start / Game Over Overlay */
     #overlay {
       position: fixed;
       inset: 0;
@@ -128,13 +126,12 @@
       padding: 24px;
       background: radial-gradient(circle at center, rgba(5, 7, 17, 0.45) 0%, rgba(5, 7, 17, 0.92) 100%);
       z-index: 20;
-      transition: opacity 0.2s ease;
       cursor: pointer;
     }
 
     #overlay.hidden {
-      opacity: 0;
-      pointer-events: none;
+      display: none !important;
+      pointer-events: none !important;
     }
 
     h1 {
@@ -153,7 +150,7 @@
       font-size: 15px;
       font-weight: 600;
       color: #cbd5e1;
-      max-width: 310px;
+      max-width: 320px;
       line-height: 1.5;
       margin-bottom: 18px;
     }
@@ -192,11 +189,6 @@
       align-items: center;
       gap: 5px;
       cursor: pointer;
-      transition: transform 0.1s ease, border-color 0.15s ease;
-    }
-
-    .skin-btn:active {
-      transform: scale(0.94);
     }
 
     .skin-btn.selected {
@@ -231,13 +223,7 @@
       letter-spacing: 1px;
       text-transform: uppercase;
       box-shadow: 0 0 30px rgba(56, 189, 248, 0.6);
-      animation: pulse 1.6s infinite ease-in-out;
       cursor: pointer;
-    }
-
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.05); }
     }
   </style>
 </head>
@@ -256,7 +242,7 @@
 
   <div id="overlay">
     <h1 id="title">Orbit Slingshot</h1>
-    <p id="subtitle"><strong>TAP</strong> anywhere to release from orbit &amp; launch.<br>Complete a full loop to <strong>OVERCHARGE</strong> your comet!</p>
+    <p id="subtitle"><strong>TAP</strong> in orbit to slingshot.<br><strong>TAP</strong> in mid-air to steer to the next planet!</p>
     <div id="bank-display">&#9733; Shards: <span id="bank-val">0</span></div>
     <div id="skin-bar"></div>
     <button class="play-btn" id="prompt" type="button">Tap to Launch</button>
@@ -284,7 +270,6 @@
     const subtitleEl = document.getElementById('subtitle');
     const promptEl = document.getElementById('prompt');
 
-    // Web Audio API Arcade Synthesizer
     let audioCtx = null;
     function playTone(f1, f2, type = 'sine', dur = 0.14, vol = 0.14) {
       try {
@@ -320,7 +305,6 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // Persistent Save & Unlockable Comet Trails
     const SKINS = [
       { id: 'cyan', name: 'Nova', color: '#38bdf8', glow: '#0284c7', cost: 0 },
       { id: 'solar', name: 'Solar', color: '#fb923c', glow: '#ea580c', cost: 25 },
@@ -361,7 +345,7 @@
           <span class="skin-dot" style="background:${s.color}; box-shadow:0 0 10px ${s.color};"></span>
           <span class="skin-tag">${isUnlocked ? (isSelected ? 'EQUIPPED' : s.name) : `&#9733;${s.cost}`}</span>
         `;
-        const pickSkin = (e) => {
+        btn.onclick = (e) => {
           e.stopPropagation();
           if (isUnlocked) {
             save.selected = s.id;
@@ -377,8 +361,6 @@
             playTone(520, 960, 'triangle', 0.2, 0.16);
           }
         };
-        btn.addEventListener('touchstart', pickSkin, { passive: true });
-        btn.addEventListener('click', pickSkin);
         skinBarEl.appendChild(btn);
       }
     }
@@ -386,7 +368,6 @@
     renderSkinBar();
     bestValEl.textContent = `BEST ${save.best}`;
 
-    // Game State
     let state = 'START';
     let score = 0;
     let multiplier = 1;
@@ -395,11 +376,10 @@
     let shakeTime = 0;
     let hitStop = 0;
     let lastDeathTime = 0;
-    let lastInputTime = 0;
+    let lastTapStamp = 0;
     let highestPlanetY = 0;
     let clock = 0;
 
-    // Parallax Starfield
     const stars = [];
     for (let layer = 0; layer < 3; layer++) {
       for (let i = 0; i < 35; i++) {
@@ -418,13 +398,13 @@
       y: 0,
       vx: 0,
       vy: 0,
-      speed: 440,
       orbitPlanet: null,
       orbitAngle: 0,
       orbitDist: 0,
       orbitDir: 1,
       orbitSweep: 0,
       overcharged: false,
+      airPulsesLeft: 2,
       trail: [],
       ignorePlanetId: null,
       grazedIds: new Set()
@@ -435,6 +415,7 @@
     let boostRings = [];
     let mines = [];
     let particles = [];
+    let pulseWaves = [];
     let floatingTexts = [];
     let nextPlanetId = 1;
 
@@ -460,7 +441,7 @@
     function createPlanet(x, y, type = 'NORMAL') {
       const id = nextPlanetId++;
       const radius = type === 'PULSAR' ? 24 : type === 'BINARY' ? 20 : 26 + Math.random() * 10;
-      const captureRadius = radius + 68;
+      const captureRadius = radius + 82;
       return {
         id,
         x,
@@ -480,10 +461,10 @@
     }
 
     function generateSegment(fromY) {
-      const margin = 78;
+      const margin = 76;
       const minX = margin;
       const maxX = Math.max(margin + 60, W - margin);
-      const stepY = 235 + Math.random() * 45;
+      const stepY = 220 + Math.random() * 40;
       const y = fromY - stepY;
       const difficulty = Math.min(1, Math.abs(y) / 9000);
 
@@ -547,6 +528,7 @@
       boostRings = [];
       mines = [];
       particles = [];
+      pulseWaves = [];
       floatingTexts = [];
       nextPlanetId = 1;
       shakeTime = 0;
@@ -564,6 +546,7 @@
       comet.orbitDir = 1;
       comet.orbitSweep = 0;
       comet.overcharged = false;
+      comet.airPulsesLeft = 2;
       comet.x = startX;
       comet.y = startY - comet.orbitDist;
       comet.vx = 0;
@@ -573,7 +556,7 @@
       comet.grazedIds.clear();
 
       cameraY = startY - H * 0.65;
-      voidY = startY + 260;
+      voidY = startY + 280;
       highestPlanetY = startY;
 
       for (let i = 0; i < 10; i++) {
@@ -604,19 +587,56 @@
       if (!p) return;
 
       const tangentAngle = comet.orbitAngle + (comet.orbitDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-      const boost = comet.overcharged ? 1.38 : 1.0;
-      const launchSpeed = (470 + Math.min(200, score * 1.4)) * boost;
+      const boost = comet.overcharged ? 1.35 : 1.0;
+      const launchSpeed = (480 + Math.min(200, score * 1.4)) * boost;
 
       comet.vx = Math.cos(tangentAngle) * launchSpeed;
       comet.vy = Math.sin(tangentAngle) * launchSpeed;
       comet.ignorePlanetId = p.id;
       comet.orbitPlanet = null;
       comet.orbitSweep = 0;
+      comet.airPulsesLeft = 2;
 
       const skin = getActiveSkin();
       spawnParticles(comet.x, comet.y, comet.overcharged ? '#fde047' : skin.color, comet.overcharged ? 24 : 14);
       playTone(comet.overcharged ? 520 : 340, comet.overcharged ? 980 : 640, 'triangle', 0.16, 0.15);
       vibrate(comet.overcharged ? 25 : 14);
+    }
+
+    function triggerMidAirPulse() {
+      const speed = Math.max(500, Math.hypot(comet.vx, comet.vy));
+
+      let bestTarget = null;
+      let bestScore = Infinity;
+      for (const p of planets) {
+        if (p.id === comet.ignorePlanetId) continue;
+        const dy = p.y - comet.y;
+        if (dy > 90) continue;
+        const dist = Math.hypot(p.x - comet.x, dy);
+        if (dist < bestScore) {
+          bestScore = dist;
+          bestTarget = p;
+        }
+      }
+
+      if (bestTarget && comet.airPulsesLeft > 0) {
+        comet.airPulsesLeft -= 1;
+        const aimOffsetX = comet.x < bestTarget.x ? -(bestTarget.radius + 36) : (bestTarget.radius + 36);
+        const tx = bestTarget.x + aimOffsetX;
+        const ty = bestTarget.y;
+        const ang = Math.atan2(ty - comet.y, tx - comet.x);
+        comet.vx = Math.cos(ang) * speed;
+        comet.vy = Math.sin(ang) * speed;
+      } else {
+        comet.vx *= 0.4;
+        comet.vy = -speed;
+      }
+
+      const skin = getActiveSkin();
+      pulseWaves.push({ x: comet.x, y: comet.y, r: 10, maxR: 75, life: 1, color: skin.color });
+      spawnParticles(comet.x, comet.y, skin.color, 14);
+      playTone(420, 780, 'sine', 0.12, 0.14);
+      vibrate(15);
     }
 
     function triggerGameOver(reason) {
@@ -635,64 +655,65 @@
       overlayEl.classList.remove('hidden');
     }
 
-    function handleInput(e) {
+    function processTap(e) {
       if (e && e.target && e.target.closest('.skin-btn')) return;
 
       const now = performance.now();
-      if (now - lastInputTime < 90) return; // Prevent double-firing on touchstart + click
-      lastInputTime = now;
+      if (now - lastTapStamp < 80) return;
+      lastTapStamp = now;
 
       if (state === 'START') {
         state = 'PLAYING';
         overlayEl.classList.add('hidden');
         resetGame();
+        comet.orbitAngle = -Math.PI * 0.65;
+        comet.orbitDir = 1;
         releaseOrbit();
         return;
       }
 
       if (state === 'GAMEOVER') {
-        if (now - lastDeathTime < 320) return;
+        if (now - lastDeathTime < 300) return;
         state = 'PLAYING';
         overlayEl.classList.add('hidden');
         resetGame();
+        comet.orbitAngle = -Math.PI * 0.65;
+        comet.orbitDir = 1;
         releaseOrbit();
         return;
       }
 
-      if (state === 'PLAYING' && comet.orbitPlanet) {
-        releaseOrbit();
+      if (state === 'PLAYING') {
+        if (comet.orbitPlanet) {
+          releaseOrbit();
+        } else {
+          triggerMidAirPulse();
+        }
       }
     }
 
-    // Bind across touchstart, mousedown, and click so mobile & desktop always respond immediately
-    ['touchstart', 'mousedown'].forEach((evt) => {
-      overlayEl.addEventListener(evt, (e) => {
-        if (e.target.closest('.skin-btn')) return;
-        if (evt === 'touchstart') e.preventDefault();
-        handleInput(e);
-      }, { passive: false });
+    // Direct touch, pointer, click, and spacebar bindings with shared timestamp debounce
+    window.addEventListener('touchstart', (e) => {
+      if (e.target && e.target.closest('.skin-btn')) return;
+      processTap(e);
+    }, { passive: true });
 
-      canvas.addEventListener(evt, (e) => {
-        if (evt === 'touchstart') e.preventDefault();
-        handleInput(e);
-      }, { passive: false });
-    });
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest('.skin-btn')) return;
+      processTap(e);
+    }, { passive: true });
 
-    promptEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      handleInput(e);
+    window.addEventListener('click', (e) => {
+      if (e.target && e.target.closest('.skin-btn')) return;
+      processTap(e);
     });
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
-        handleInput(e);
+        processTap(e);
       }
     });
-
-    // =========================================================
-    // SIMULATION UPDATE
-    // =========================================================
 
     let lastTime = performance.now();
     resetGame();
@@ -732,9 +753,9 @@
       }
 
       if (state === 'PLAYING') {
-        const voidSpeed = 52 + Math.min(95, score * 0.55);
+        const voidSpeed = 48 + Math.min(90, score * 0.5);
         voidY -= voidSpeed * dt;
-        const minVoidY = comet.y + H * 0.42;
+        const minVoidY = comet.y + H * 0.44;
         if (voidY > minVoidY) voidY = minVoidY;
 
         if (comet.y > voidY) {
@@ -744,7 +765,7 @@
 
         if (comet.orbitPlanet) {
           const p = comet.orbitPlanet;
-          const angularSpeed = (3.4 + Math.min(1.8, score * 0.012)) * comet.orbitDir;
+          const angularSpeed = (3.3 + Math.min(1.8, score * 0.012)) * comet.orbitDir;
           comet.orbitAngle += angularSpeed * dt;
           comet.orbitSweep += Math.abs(angularSpeed * dt);
 
@@ -765,21 +786,24 @@
           if (comet.x < 16) {
             comet.x = 16;
             comet.vx = Math.abs(comet.vx);
+            if (comet.vy > -140) comet.vy = -220;
             spawnParticles(comet.x, comet.y, '#38bdf8', 10);
             playTone(300, 460, 'sine', 0.08, 0.1);
           } else if (comet.x > W - 16) {
             comet.x = W - 16;
             comet.vx = -Math.abs(comet.vx);
+            if (comet.vy > -140) comet.vy = -220;
             spawnParticles(comet.x, comet.y, '#38bdf8', 10);
             playTone(300, 460, 'sine', 0.08, 0.1);
           }
 
           for (const br of boostRings) {
-            if (!br.used && Math.hypot(comet.x - br.x, comet.y - br.y) < br.radius + 14) {
+            if (!br.used && Math.hypot(comet.x - br.x, comet.y - br.y) < br.radius + 16) {
               br.used = true;
               comet.vx *= 1.32;
               comet.vy *= 1.32;
               comet.overcharged = true;
+              comet.airPulsesLeft = 2;
               score += 5 * multiplier;
               shakeTime = 0.16;
               hitStop = 0.03;
@@ -817,7 +841,7 @@
             const dy = comet.y - p.y;
             const dist = Math.hypot(dx, dy);
 
-            if (dist < p.radius + 7) {
+            if (dist < p.radius + 6) {
               if (comet.overcharged) {
                 comet.overcharged = false;
                 const nx = dx / dist;
@@ -841,11 +865,12 @@
               comet.orbitAngle = Math.atan2(dy, dx);
               comet.orbitDist = Math.max(p.radius + 26, Math.min(p.captureRadius - 6, dist));
               comet.orbitSweep = 0;
+              comet.airPulsesLeft = 2;
 
               const cross = dx * comet.vy - dy * comet.vx;
               comet.orbitDir = cross >= 0 ? 1 : -1;
 
-              if (dist < p.radius + 24 && !comet.grazedIds.has(p.id)) {
+              if (dist < p.radius + 26 && !comet.grazedIds.has(p.id)) {
                 comet.grazedIds.add(p.id);
                 multiplier = Math.min(8, multiplier + 1);
                 hitStop = 0.035;
@@ -873,7 +898,7 @@
         }
 
         for (const sh of shards) {
-          if (!sh.collected && Math.hypot(comet.x - sh.x, comet.y - sh.y) < 26) {
+          if (!sh.collected && Math.hypot(comet.x - sh.x, comet.y - sh.y) < 28) {
             sh.collected = true;
             save.shards += 1;
             persist();
@@ -901,6 +926,13 @@
       comet.trail.push({ x: comet.x, y: comet.y, overcharged: comet.overcharged });
       if (comet.trail.length > 26) comet.trail.shift();
 
+      for (let i = pulseWaves.length - 1; i >= 0; i--) {
+        const pw = pulseWaves[i];
+        pw.r += (pw.maxR - pw.r) * Math.min(1, dt * 14);
+        pw.life -= dt * 3.2;
+        if (pw.life <= 0) pulseWaves.splice(i, 1);
+      }
+
       for (let i = particles.length - 1; i >= 0; i--) {
         const pt = particles[i];
         pt.x += pt.vx * dt;
@@ -915,10 +947,6 @@
         if (ft.life <= 0) floatingTexts.splice(i, 1);
       }
     }
-
-    // =========================================================
-    // RENDERER
-    // =========================================================
 
     function draw() {
       ctx.save();
@@ -1012,7 +1040,7 @@
         const primary = p.type === 'PULSAR' ? '#f59e0b' : p.type === 'BINARY' ? '#e879f9' : '#38bdf8';
 
         ctx.save();
-        ctx.strokeStyle = isActive ? primary : 'rgba(148, 163, 184, 0.24)';
+        ctx.strokeStyle = isActive ? primary : 'rgba(148, 163, 184, 0.28)';
         ctx.lineWidth = isActive ? 2.5 : 1.5;
         ctx.setLineDash(p.type === 'PULSAR' ? [6, 6] : [4, 8]);
         ctx.beginPath();
@@ -1062,6 +1090,17 @@
         ctx.restore();
       }
 
+      for (const pw of pulseWaves) {
+        ctx.save();
+        ctx.strokeStyle = pw.color;
+        ctx.globalAlpha = Math.max(0, pw.life);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(pw.x, pw.y, pw.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       const skin = getActiveSkin();
       for (let i = 1; i < comet.trail.length; i++) {
         const t0 = comet.trail[i - 1];
@@ -1081,12 +1120,12 @@
       if (comet.orbitPlanet && state === 'PLAYING') {
         const tang = comet.orbitAngle + (comet.orbitDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
         ctx.save();
-        ctx.strokeStyle = comet.overcharged ? 'rgba(253, 224, 71, 0.7)' : 'rgba(255, 255, 255, 0.45)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = comet.overcharged ? 'rgba(253, 224, 71, 0.8)' : 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 6]);
         ctx.beginPath();
         ctx.moveTo(comet.x, comet.y);
-        ctx.lineTo(comet.x + Math.cos(tang) * 75, comet.y + Math.sin(tang) * 75);
+        ctx.lineTo(comet.x + Math.cos(tang) * 85, comet.y + Math.sin(tang) * 85);
         ctx.stroke();
         ctx.restore();
       }
@@ -1104,6 +1143,12 @@
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(comet.x, comet.y, 13 + Math.sin(clock * 14) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (!comet.orbitPlanet && comet.airPulsesLeft > 0 && state === 'PLAYING') {
+        ctx.strokeStyle = skin.color;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(comet.x, comet.y, 12, 0, Math.PI * comet.airPulsesLeft);
         ctx.stroke();
       }
       ctx.restore();
