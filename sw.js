@@ -1,4 +1,4 @@
-const CACHE_NAME = 'orbit-slingshot-v1';
+const CACHE_NAME = 'orbit-slingshot-v2';
 const ASSETS = [
   './',
   './index.html',
