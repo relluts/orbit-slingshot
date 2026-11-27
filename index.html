@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070913" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Orbit Slingshot</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #070913;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #hud {
+      position: fixed;
+      top: env(safe-area-inset-top, 16px);
+      left: 0;
+      right: 0;
+      padding: 16px 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .score-box {
+      display: flex;
+      flex-direction: column;
+    }
+
+    #score {
+      font-size: 42px;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1;
+      letter-spacing: -1px;
+      text-shadow: 0 2px 12px rgba(56, 189, 248, 0.45);
+    }
+
+    #combo {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fbbf24;
+      margin-top: 4px;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    #best-box {
+      text-align: right;
+    }
+
+    .label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #64748b;
+      text-transform: uppercase;
+    }
+
+    #best {
+      font-size: 22px;
+      font-weight: 700;
+      color: #cbd5e1;
+      margin-top: 2px;
+    }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 24px;
+      background: radial-gradient(circle at center, rgba(7, 9, 19, 0.35) 0%, rgba(7, 9, 19, 0.85) 100%);
+      z-index: 20;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+
+    #overlay.hidden {
+      opacity: 0;
+    }
+
+    h1 {
+      font-size: 38px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #ffffff;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      text-shadow: 0 0 24px rgba(56, 189, 248, 0.6);
+    }
+
+    #subtitle {
+      font-size: 17px;
+      font-weight: 600;
+      color: #94a3b8;
+      max-width: 280px;
+      line-height: 1.45;
+      margin-bottom: 28px;
+    }
+
+    .prompt-pill {
+      padding: 14px 28px;
+      border-radius: 999px;
+      background: #38bdf8;
+      color: #070913;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      box-shadow: 0 0 25px rgba(56, 189, 248, 0.5);
+      animation: pulse 1.6s infinite ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="score-box">
+      <div id="score">0</div>
+      <div id="combo">2x GRAZE BONUS</div>
+    </div>
+    <div id="best-box">
+      <div class="label">Best</div>
+      <div id="best">0</div>
+    </div>
+  </div>
+
+  <div id="overlay">
+    <h1 id="title">Orbit Slingshot</h1>
+    <p id="subtitle">Hold anywhere to tether &amp; swing. Release to launch upward.</p>
+    <div class="prompt-pill" id="prompt">Tap &amp; Hold to Launch</div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <script>
+    // Register Service Worker for offline PWA capability
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const comboEl = document.getElementById('combo');
+    const bestEl = document.getElementById('best');
+    const overlayEl = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const promptEl = document.getElementById('prompt');
+
+    // Web Audio API procedural sound effects (zero external files needed)
+    let audioCtx = null;
+    function playTone(freq, type = 'sine', duration = 0.14, volume = 0.12) {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.35, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function vibrate(ms) {
+      if (navigator.vibrate) navigator.vibrate(ms);
+    }
+
+    let W = 0, H = 0, DPR = 1;
+    function resize() {
+      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = W * DPR;
+      canvas.height = H * DPR;
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Game State
+    let state = 'START'; // START | PLAYING | GAMEOVER
+    let score = 0;
+    let bestScore = parseInt(localStorage.getItem('orbit_slingshot_best') || '0', 10);
+    let combo = 1;
+    let isHolding = false;
+    let cameraY = 0;
+    let shakeTime = 0;
+    let lastDeathTime = 0;
+
+    bestEl.textContent = bestScore;
+
+    // Entities
+    const probe = {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      radius: 8,
+      trail: [],
+      tetherPlanet: null,
+      orbitRadius: 0,
+      orbitAngle: 0,
+      angularVel: 0,
+      grazedCurrent: false
+    };
+
+    let planets = [];
+    let particles = [];
+    let stars = [];
+
+    const PALETTE = [
+      { core: '#38bdf8', ring: 'rgba(56, 189, 248, 0.22)' },
+      { core: '#a855f7', ring: 'rgba(168, 85, 247, 0.22)' },
+      { core: '#34d399', ring: 'rgba(52, 211, 153, 0.22)' },
+      { core: '#f472b6', ring: 'rgba(244, 114, 182, 0.22)' }
+    ];
+
+    function initStars() {
+      stars = [];
+      for (let i = 0; i < 65; i++) {
+        stars.push({
+          x: Math.random() * W,
+          y: Math.random() * H,
+          size: Math.random() * 1.8 + 0.5,
+          alpha: Math.random() * 0.6 + 0.2,
+          parallax: Math.random() * 0.35 + 0.1
+        });
+      }
+    }
+
+    function spawnPlanet(yPos, forceCenter = false) {
+      const margin = 72;
+      const radius = 22 + Math.random() * 14;
+      const x = forceCenter
+        ? W * 0.5
+        : margin + Math.random() * (W - margin * 2);
+      const color = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+      planets.push({
+        id: Math.random(),
+        x,
+        y: yPos,
+        radius,
+        grazeRadius: radius + 28,
+        captureRadius: Math.min(W * 0.44, 175),
+        color,
+        visited: false,
+        pulse: Math.random() * Math.PI * 2
+      });
+    }
+
+    function spawnParticles(x, y, color, count = 16) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 60 + Math.random() * 180;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          color,
+          size: 2 + Math.random() * 3
+        });
+      }
+    }
+
+    function resetGame() {
+      score = 0;
+      combo = 1;
+      scoreEl.textContent = '0';
+      comboEl.style.opacity = '0';
+      planets = [];
+      particles = [];
+      initStars();
+
+      const startY = H * 0.68;
+      spawnPlanet(startY, true);
+      planets[0].visited = true;
+
+      let nextY = startY - 220;
+      for (let i = 0; i < 8; i++) {
+        spawnPlanet(nextY, false);
+        nextY -= 210 + Math.random() * 45;
+      }
+
+      // Place probe in an initial clean orbit around the starter planet
+      const p0 = planets[0];
+      probe.orbitRadius = p0.radius + 48;
+      probe.orbitAngle = -Math.PI * 0.5;
+      probe.x = p0.x + Math.cos(probe.orbitAngle) * probe.orbitRadius;
+      probe.y = p0.y + Math.sin(probe.orbitAngle) * probe.orbitRadius;
+      probe.vx = 240;
+      probe.vy = -120;
+      probe.trail = [];
+      probe.tetherPlanet = p0;
+      probe.angularVel = 3.2;
+      probe.grazedCurrent = false;
+
+      cameraY = probe.y - H * 0.66;
+    }
+
+    function findNearestPlanet() {
+      let best = null;
+      let bestDist = Infinity;
+      for (const p of planets) {
+        const d = Math.hypot(probe.x - p.x, probe.y - p.y);
+        if (d < p.captureRadius && d < bestDist) {
+          bestDist = d;
+          best = p;
+        }
+      }
+      return best;
+    }
+
+    function engageTether() {
+      if (state === 'START') {
+        state = 'PLAYING';
+        overlayEl.classList.add('hidden');
+        resetGame();
+        isHolding = true;
+        playTone(320, 'triangle', 0.12);
+        return;
+      }
+
+      if (state === 'GAMEOVER') {
+        // Brief 250ms debounce so a frantic tap at death doesn't accidentally skip reading score
+        if (performance.now() - lastDeathTime < 250) return;
+        state = 'PLAYING';
+        overlayEl.classList.add('hidden');
+        resetGame();
+        isHolding = true;
+        playTone(320, 'triangle', 0.12);
+        return;
+      }
+
+      isHolding = true;
+      const target = findNearestPlanet();
+      if (target) {
+        attachToPlanet(target);
+      }
+    }
+
+    function attachToPlanet(planet) {
+      probe.tetherPlanet = planet;
+      const dx = probe.x - planet.x;
+      const dy = probe.y - planet.y;
+      probe.orbitRadius = Math.max(planet.radius + probe.radius + 4, Math.hypot(dx, dy));
+      probe.orbitAngle = Math.atan2(dy, dx);
+
+      // Preserve tangential speed and spin direction (cross product determines CW vs CCW)
+      const cross = dx * probe.vy - dy * probe.vx;
+      const dir = cross >= 0 ? 1 : -1;
+      const currentSpeed = Math.max(250, Math.min(460, Math.hypot(probe.vx, probe.vy)));
+      probe.angularVel = dir * (currentSpeed / probe.orbitRadius);
+
+      // Check close-call graze bonus
+      if (probe.orbitRadius <= planet.grazeRadius) {
+        probe.grazedCurrent = true;
+        combo = Math.min(8, combo + 1);
+        comboEl.textContent = `${combo}x GRAZE BONUS`;
+        comboEl.style.opacity = '1';
+        playTone(440 + combo * 65, 'sine', 0.18, 0.15);
+        vibrate(18);
+        spawnParticles(probe.x, probe.y, '#fbbf24', 10);
+      } else {
+        probe.grazedCurrent = false;
+        playTone(280, 'sine', 0.1, 0.08);
+        vibrate(8);
+      }
+
+      if (!planet.visited) {
+        planet.visited = true;
+        score += combo;
+        scoreEl.textContent = score;
+        if (score > bestScore) {
+          bestScore = score;
+          bestEl.textContent = bestScore;
+          localStorage.setItem('orbit_slingshot_best', String(bestScore));
+        }
+      }
+    }
+
+    function releaseTether() {
+      isHolding = false;
+      if (state !== 'PLAYING') return;
+
+      if (probe.tetherPlanet) {
+        const p = probe.tetherPlanet;
+        const tangentAngle = probe.orbitAngle + (probe.angularVel >= 0 ? Math.PI / 2 : -Math.PI / 2);
+        // Slight slingshot boost on release
+        const launchSpeed = Math.min(500, Math.abs(probe.angularVel * probe.orbitRadius) * 1.08);
+        probe.vx = Math.cos(tangentAngle) * launchSpeed;
+        probe.vy = Math.sin(tangentAngle) * launchSpeed;
+        probe.tetherPlanet = null;
+        playTone(520 + combo * 40, 'triangle', 0.12, 0.1);
+        spawnParticles(probe.x, probe.y, p.color.core, 8);
+      }
+    }
+
+    function triggerGameOver(reason) {
+      if (state !== 'PLAYING') return;
+      state = 'GAMEOVER';
+      isHolding = false;
+      probe.tetherPlanet = null;
+      lastDeathTime = performance.now();
+      shakeTime = 0.3;
+      vibrate([35, 30, 50]);
+      playTone(130, 'sawtooth', 0.28, 0.16);
+      spawnParticles(probe.x, probe.y, '#ef4444', 28);
+
+      titleEl.textContent = 'Orbit Lost';
+      subtitleEl.textContent = `${reason} • Final Score: ${score}`;
+      promptEl.textContent = 'Tap & Hold to Retry';
+      overlayEl.classList.remove('hidden');
+    }
+
+    // Input Listeners (Touch, Mouse, Keyboard Spacebar)
+    window.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      engageTether();
+    }, { passive: false });
+
+    window.addEventListener('pointerup', (e) => {
+      e.preventDefault();
+      releaseTether();
+    }, { passive: false });
+
+    window.addEventListener('pointercancel', releaseTether);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        engageTether();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        releaseTether();
+      }
+    });
+
+    // Main Loop
+    let lastTime = performance.now();
+    resetGame();
+
+    function update(dt) {
+      if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+
+      for (const p of planets) {
+        p.pulse += dt * 2.4;
+      }
+
+      // Update particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.life -= dt * 2.4;
+        if (pt.life <= 0) particles.splice(i, 1);
+      }
+
+      if (state === 'START') {
+        // Gentle idle orbit demo on title screen
+        const p0 = planets[0];
+        probe.orbitAngle += 2.2 * dt;
+        probe.x = p0.x + Math.cos(probe.orbitAngle) * probe.orbitRadius;
+        probe.y = p0.y + Math.sin(probe.orbitAngle) * probe.orbitRadius;
+        recordTrail();
+        return;
+      }
+
+      if (state !== 'PLAYING') return;
+
+      // If holding in mid-air, auto-latch the instant a planet enters range
+      if (isHolding && !probe.tetherPlanet) {
+        const target = findNearestPlanet();
+        if (target) attachToPlanet(target);
+      }
+
+      if (probe.tetherPlanet) {
+        const p = probe.tetherPlanet;
+        // Slowly spiral inward if held too long to force decisive launches
+        probe.orbitRadius -= 9 * dt;
+        probe.orbitAngle += probe.angularVel * dt;
+        probe.x = p.x + Math.cos(probe.orbitAngle) * probe.orbitRadius;
+        probe.y = p.y + Math.sin(probe.orbitAngle) * probe.orbitRadius;
+
+        if (probe.orbitRadius <= p.radius + probe.radius) {
+          triggerGameOver('Pulled into planet core');
+          return;
+        }
+      } else {
+        // Free flight with subtle upward/drag balance
+        probe.x += probe.vx * dt;
+        probe.y += probe.vy * dt;
+
+        // Check direct collision with any planet
+        for (const p of planets) {
+          const dist = Math.hypot(probe.x - p.x, probe.y - p.y);
+          if (dist <= p.radius + probe.radius) {
+            triggerGameOver('Impacted a planet');
+            return;
+          }
+        }
+      }
+
+      recordTrail();
+
+      // Smooth upward camera follow (never scrolls backward)
+      const targetCamY = probe.y - H * 0.62;
+      if (targetCamY < cameraY) {
+        cameraY += (targetCamY - cameraY) * Math.min(1, dt * 7);
+      }
+
+      // Screen boundary checks
+      if (probe.x < -24 || probe.x > W + 24) {
+        triggerGameOver('Drifted out of sector');
+        return;
+      }
+      if (probe.y > cameraY + H + 36) {
+        triggerGameOver('Fell behind orbit');
+        return;
+      }
+
+      // Generate new planets ahead and prune old ones below
+      const highestPlanet = planets[planets.length - 1];
+      if (highestPlanet && highestPlanet.y > cameraY - H * 0.6) {
+        const gap = 205 + Math.random() * 55;
+        spawnPlanet(highestPlanet.y - gap, false);
+      }
+      if (planets.length > 14 && planets[0].y > cameraY + H + 250) {
+        planets.shift();
+      }
+    }
+
+    function recordTrail() {
+      probe.trail.push({ x: probe.x, y: probe.y });
+      if (probe.trail.length > 22) probe.trail.shift();
+    }
+
+    function draw() {
+      ctx.save();
+      ctx.fillStyle = '#070913';
+      ctx.fillRect(0, 0, W, H);
+
+      if (shakeTime > 0) {
+        const mag = shakeTime * 22;
+        ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+      }
+
+      // Parallax Starfield
+      for (const s of stars) {
+        const sy = ((s.y - cameraY * s.parallax) % H + H) % H;
+        ctx.fillStyle = `rgba(226, 232, 240, ${s.alpha})`;
+        ctx.beginPath();
+        ctx.arc(s.x, sy, s.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.translate(0, -cameraY);
+
+      // Draw Planets & Gravity Wells
+      const nearest = !probe.tetherPlanet ? findNearestPlanet() : null;
+      for (const p of planets) {
+        // Outer capture range indicator
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.captureRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = (nearest && nearest.id === p.id)
+          ? 'rgba(56, 189, 248, 0.35)'
+          : 'rgba(148, 163, 184, 0.08)';
+        ctx.lineWidth = (nearest && nearest.id === p.id) ? 2 : 1;
+        ctx.stroke();
+
+        // Inner close-call graze ring
+        ctx.save();
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.grazeRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+
+        // Soft atmosphere glow
+        const grad = ctx.createRadialGradient(p.x, p.y, p.radius * 0.4, p.x, p.y, p.radius * 2.1);
+        grad.addColorStop(0, p.color.core);
+        grad.addColorStop(0.5, p.color.ring);
+        grad.addColorStop(1, 'rgba(7, 9, 19, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Solid Planet Core
+        ctx.fillStyle = p.color.core;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Active Tether Beam
+      if (probe.tetherPlanet) {
+        const p = probe.tetherPlanet;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(probe.x, probe.y);
+        ctx.strokeStyle = probe.grazedCurrent ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = probe.grazedCurrent ? 3 : 2.2;
+        ctx.stroke();
+      }
+
+      // Draw Probe Ribbon Trail
+      if (probe.trail.length > 1) {
+        for (let i = 1; i < probe.trail.length; i++) {
+          const t0 = probe.trail[i - 1];
+          const t1 = probe.trail[i];
+          const ratio = i / probe.trail.length;
+          ctx.beginPath();
+          ctx.moveTo(t0.x, t0.y);
+          ctx.lineTo(t1.x, t1.y);
+          ctx.strokeStyle = probe.grazedCurrent
+            ? `rgba(251, 191, 36, ${ratio * 0.65})`
+            : `rgba(56, 189, 248, ${ratio * 0.65})`;
+          ctx.lineWidth = probe.radius * 1.4 * ratio;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+      }
+
+      // Draw Probe
+      if (state !== 'GAMEOVER') {
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = probe.grazedCurrent ? '#fbbf24' : '#38bdf8';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(probe.x, probe.y, probe.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Draw Particles
+      for (const pt of particles) {
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
